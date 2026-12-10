@@ -1,0 +1,398 @@
+{
+  "properties": {
+    "activities": [
+      {
+        "type": "Lookup",
+        "typeProperties": {
+          "source": {
+            "type": "DataWarehouseSource",
+            "partitionOption": "None",
+            "queryTimeout": "02:00:00"
+          },
+          "datasetSettings": {
+            "type": "DataWarehouseTable",
+            "typeProperties": {
+              "schema": "fabric",
+              "table": "source_config"
+            },
+            "schema": [],
+            "linkedService": {
+              "name": "source_warehouse",
+              "properties": {
+                "type": "DataWarehouse",
+                "typeProperties": {
+                  "artifactId": "b5dbc537-91ad-4455-8b81-50b67eb6fc17",
+                  "endpoint": "643xlt3ikiuurlypdbgdtnr6oa-qpwmoznizmue3bvsa3w6xtshdi.datawarehouse.fabric.microsoft.com",
+                  "workspaceId": "65c7ec83-cba8-4d28-86b2-06edebce471a"
+                },
+                "annotations": []
+              }
+            },
+            "annotations": []
+          },
+          "firstRowOnly": false
+        },
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "name": "Lookup_Source_Config",
+        "dependsOn": []
+      },
+      {
+        "type": "ForEach",
+        "typeProperties": {
+          "isSequential": true,
+          "items": {
+            "value": "@activity('Lookup_Source_Config').output.value",
+            "type": "Expression"
+          },
+          "activities": [
+            {
+              "type": "Lookup",
+              "typeProperties": {
+                "source": {
+                  "type": "DataWarehouseSource",
+                  "sqlReaderQuery": {
+                    "value": "@concat(\n    'SELECT TableName, LastUpdatedDateTime ',\n    'FROM fabric.audit_log ',\n    'WHERE TableName = ''',\n    item().SourceFile,\n    ''''\n)",
+                    "type": "Expression"
+                  },
+                  "partitionOption": "None",
+                  "queryTimeout": "02:00:00"
+                },
+                "datasetSettings": {
+                  "type": "DataWarehouseTable",
+                  "typeProperties": {
+                    "schema": "fabric",
+                    "table": "audit_log"
+                  },
+                  "schema": [],
+                  "linkedService": {
+                    "name": "source_warehouse",
+                    "properties": {
+                      "type": "DataWarehouse",
+                      "typeProperties": {
+                        "artifactId": "b5dbc537-91ad-4455-8b81-50b67eb6fc17",
+                        "endpoint": "643xlt3ikiuurlypdbgdtnr6oa-qpwmoznizmue3bvsa3w6xtshdi.datawarehouse.fabric.microsoft.com",
+                        "workspaceId": "65c7ec83-cba8-4d28-86b2-06edebce471a"
+                      },
+                      "annotations": []
+                    }
+                  },
+                  "annotations": []
+                },
+                "firstRowOnly": false
+              },
+              "policy": {
+                "timeout": "0.12:00:00",
+                "retry": 0,
+                "retryIntervalInSeconds": 30,
+                "secureInput": false,
+                "secureOutput": false
+              },
+              "name": "Lookup_Audit_Watermark",
+              "dependsOn": []
+            },
+            {
+              "type": "Lookup",
+              "typeProperties": {
+                "source": {
+                  "type": "DataWarehouseSource",
+                  "sqlReaderQuery": {
+                    "value": "@concat(\n    'SELECT MAX(TRY_CONVERT(DATETIME2(6), ',\n    item().DataColumn,\n    ')) AS NewWatermark FROM fabric.',\n    item().SourceFile\n)",
+                    "type": "Expression"
+                  },
+                  "partitionOption": "None",
+                  "queryTimeout": "02:00:00"
+                },
+                "datasetSettings": {
+                  "type": "DataWarehouseTable",
+                  "schema": [],
+                  "linkedService": {
+                    "name": "source_warehouse",
+                    "properties": {
+                      "type": "DataWarehouse",
+                      "typeProperties": {
+                        "artifactId": "b5dbc537-91ad-4455-8b81-50b67eb6fc17",
+                        "endpoint": "643xlt3ikiuurlypdbgdtnr6oa-qpwmoznizmue3bvsa3w6xtshdi.datawarehouse.fabric.microsoft.com",
+                        "workspaceId": "65c7ec83-cba8-4d28-86b2-06edebce471a"
+                      },
+                      "annotations": []
+                    }
+                  },
+                  "annotations": []
+                },
+                "firstRowOnly": true
+              },
+              "policy": {
+                "timeout": "0.12:00:00",
+                "retry": 0,
+                "retryIntervalInSeconds": 30,
+                "secureInput": false,
+                "secureOutput": false
+              },
+              "name": "Lookup_New_Watermark",
+              "dependsOn": [
+                {
+                  "activity": "Check_Audit_Record",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "IfCondition",
+              "typeProperties": {
+                "expression": {
+                  "value": "@greater(\n    length(activity('Lookup_Audit_Watermark').output.value),\n    0\n)",
+                  "type": "Expression"
+                },
+                "ifTrueActivities": [
+                  {
+                    "type": "SetVariable",
+                    "typeProperties": {
+                      "variableName": "v_LastWatermark",
+                      "value": {
+                        "value": "@activity('Lookup_Audit_Watermark').output.value[0].LastUpdatedDateTime",
+                        "type": "Expression"
+                      }
+                    },
+                    "policy": {
+                      "secureInput": false,
+                      "secureOutput": false
+                    },
+                    "name": "Set_Existing_Watermark",
+                    "dependsOn": []
+                  }
+                ],
+                "ifFalseActivities": [
+                  {
+                    "type": "SqlServerStoredProcedure",
+                    "typeProperties": {
+                      "storedProcedureName": "[fabric].[usp_InitializeAuditLog]",
+                      "storedProcedureParameters": {
+                        "TableName": {
+                          "value": {
+                            "value": "@item().SourceFile",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        }
+                      }
+                    },
+                    "linkedService": {
+                      "name": "source_warehouse",
+                      "properties": {
+                        "type": "DataWarehouse",
+                        "typeProperties": {
+                          "artifactId": "b5dbc537-91ad-4455-8b81-50b67eb6fc17",
+                          "endpoint": "643xlt3ikiuurlypdbgdtnr6oa-qpwmoznizmue3bvsa3w6xtshdi.datawarehouse.fabric.microsoft.com",
+                          "workspaceId": "65c7ec83-cba8-4d28-86b2-06edebce471a"
+                        },
+                        "annotations": []
+                      }
+                    },
+                    "policy": {
+                      "timeout": "0.12:00:00",
+                      "retry": 0,
+                      "retryIntervalInSeconds": 30,
+                      "secureInput": false,
+                      "secureOutput": false
+                    },
+                    "name": "initialize_Audit_Log",
+                    "dependsOn": []
+                  }
+                ]
+              },
+              "name": "Check_Audit_Record",
+              "dependsOn": [
+                {
+                  "activity": "Lookup_Audit_Watermark",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "IfCondition",
+              "typeProperties": {
+                "expression": {
+                  "value": "@and(\n    not(empty(activity('Lookup_New_Watermark').output.firstRow.NewWatermark)),\n    greater(\n        ticks(activity('Lookup_New_Watermark').output.firstRow.NewWatermark),\n        ticks(variables('v_LastWatermark'))\n    )\n)",
+                  "type": "Expression"
+                },
+                "ifTrueActivities": [
+                  {
+                    "type": "Copy",
+                    "typeProperties": {
+                      "source": {
+                        "type": "DataWarehouseSource",
+                        "sqlReaderQuery": {
+                          "value": "@concat(\n    'SELECT * FROM fabric.',\n    item().SourceFile,\n    ' WHERE TRY_CONVERT(DATETIME2(6), ',\n    item().DataColumn,\n    ') > TRY_CONVERT(DATETIME2(6), ''',\n    string(variables('v_LastWatermark')),\n    ''') AND TRY_CONVERT(DATETIME2(6), ',\n    item().DataColumn,\n    ') <= TRY_CONVERT(DATETIME2(6), ''',\n    string(activity('Lookup_New_Watermark').output.firstRow.NewWatermark),\n    ''')'\n)",
+                          "type": "Expression"
+                        },
+                        "partitionOption": "None",
+                        "queryTimeout": "02:00:00",
+                        "datasetSettings": {
+                          "type": "DataWarehouseTable",
+                          "schema": [],
+                          "linkedService": {
+                            "name": "source_warehouse",
+                            "properties": {
+                              "type": "DataWarehouse",
+                              "typeProperties": {
+                                "artifactId": "b5dbc537-91ad-4455-8b81-50b67eb6fc17",
+                                "endpoint": "643xlt3ikiuurlypdbgdtnr6oa-qpwmoznizmue3bvsa3w6xtshdi.datawarehouse.fabric.microsoft.com",
+                                "workspaceId": "65c7ec83-cba8-4d28-86b2-06edebce471a"
+                              },
+                              "annotations": []
+                            }
+                          },
+                          "annotations": []
+                        }
+                      },
+                      "sink": {
+                        "type": "LakehouseTableSink",
+                        "tableActionOption": "Append",
+                        "applyVOrder": false,
+                        "enableTimestampNtz": false,
+                        "datasetSettings": {
+                          "type": "LakehouseTable",
+                          "typeProperties": {
+                            "schema": "",
+                            "table": {
+                              "value": "@item().TargetTable",
+                              "type": "Expression"
+                            }
+                          },
+                          "schema": [],
+                          "linkedService": {
+                            "name": "incremental_load_lakehouse",
+                            "properties": {
+                              "type": "Lakehouse",
+                              "typeProperties": {
+                                "artifactId": "c6c018cd-7a75-ba56-455f-fafd60f3094e",
+                                "workspaceId": "00000000-0000-0000-0000-000000000000",
+                                "rootFolder": "Tables"
+                              },
+                              "annotations": []
+                            }
+                          },
+                          "annotations": []
+                        }
+                      },
+                      "translator": {
+                        "type": "TabularTranslator",
+                        "typeConversion": true,
+                        "typeConversionSettings": {
+                          "allowDataTruncation": true,
+                          "treatBooleanAsNumber": false
+                        }
+                      },
+                      "enableStaging": false
+                    },
+                    "policy": {
+                      "timeout": "0.12:00:00",
+                      "retry": 0,
+                      "retryIntervalInSeconds": 30,
+                      "secureInput": false,
+                      "secureOutput": false
+                    },
+                    "name": "Copy_Incremental_Data",
+                    "dependsOn": []
+                  },
+                  {
+                    "type": "SqlServerStoredProcedure",
+                    "typeProperties": {
+                      "storedProcedureName": "[fabric].[usp_UpdateAuditLog]",
+                      "storedProcedureParameters": {
+                        "TableName": {
+                          "value": {
+                            "value": "@item().SourceFile",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "NewWatermark": {
+                          "value": {
+                            "value": "@activity('Lookup_New_Watermark').output.firstRow.NewWatermark",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "RowsCopied": {
+                          "value": {
+                            "value": "@activity('Copy_Incremental_Data').output.rowsRead",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        }
+                      }
+                    },
+                    "linkedService": {
+                      "name": "source_warehouse",
+                      "properties": {
+                        "type": "DataWarehouse",
+                        "typeProperties": {
+                          "artifactId": "b5dbc537-91ad-4455-8b81-50b67eb6fc17",
+                          "endpoint": "643xlt3ikiuurlypdbgdtnr6oa-qpwmoznizmue3bvsa3w6xtshdi.datawarehouse.fabric.microsoft.com",
+                          "workspaceId": "65c7ec83-cba8-4d28-86b2-06edebce471a"
+                        },
+                        "annotations": []
+                      }
+                    },
+                    "policy": {
+                      "timeout": "0.12:00:00",
+                      "retry": 0,
+                      "retryIntervalInSeconds": 30,
+                      "secureInput": false,
+                      "secureOutput": false
+                    },
+                    "name": "Update_Audit_Log",
+                    "dependsOn": [
+                      {
+                        "activity": "Copy_Incremental_Data",
+                        "dependencyConditions": [
+                          "Succeeded"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "ifFalseActivities": []
+              },
+              "name": "Check_New_Data",
+              "dependsOn": [
+                {
+                  "activity": "Lookup_New_Watermark",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "name": "ForEach_Table",
+        "dependsOn": [
+          {
+            "activity": "Lookup_Source_Config",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
+      }
+    ],
+    "variables": {
+      "v_LastWatermark": {
+        "type": "String",
+        "defaultValue": "1900-01-01T00:00:00Z"
+      }
+    }
+  }
+}
